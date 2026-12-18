@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Paper-Trading Forward Tracker (Base vs. +Catalyst A/B)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #0b0f19;
+      --card: #131926;
+      --border: #243045;
+      --card-border: #243045;
+      --secondary: #1d273b;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --code-foreground: #38bdf8;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --chart-1: #3b82f6;
+      --chart-2: #10b981;
+      --chart-3: #8b5cf6;
+      --chart-4: #f59e0b;
+      --chart-5: #ec4899;
+      --chart-6: #06b6d4;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --background: #f8fafc;
+        --card: #ffffff;
+        --border: #e2e8f0;
+        --card-border: #e2e8f0;
+        --secondary: #f1f5f9;
+        --foreground: #0f172a;
+        --muted-foreground: #64748b;
+        --code-foreground: #0284c7;
+        --success: #059669;
+        --warning: #d97706;
+        --error: #dc2626;
+      }
+    }
+  </style>
+
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-7xl mx-auto px-3 sm:px-6 py-5 space-y-5 min-w-0">
+
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-[var(--border)]">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--foreground)]">
+            Live Forward Paper-Trading Tracker
+          </h1>
+          <span id="regimePill" class="px-2.5 py-0.5 rounded-full text-xs font-semibold border border-[var(--border)] bg-[var(--secondary)]"></span>
+          <span id="catPill" class="px-2.5 py-0.5 rounded-full text-xs font-semibold border border-[var(--border)]"></span>
+        </div>
+        <p class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1">
+          100% Paper-Only Simulation · Zero Broker Connections · Forward Window: <span id="windowSpan" class="font-mono text-[var(--foreground)]"></span> · Updated <span id="genTime" class="font-mono"></span>
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <button id="btnUnit" class="px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-[var(--foreground)] font-medium transition">
+          Y-Axis: Return (%)
+        </button>
+      </div>
+    </header>
+
+    <!-- Top KPI Strip -->
+    <section id="kpiGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></section>
+
+    <!-- Forward Equity Curve + Drawdown + Controls -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-medium mr-1">Series:</span>
+          <button data-preset="all_spy" class="preset-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--secondary)]">All 6 + SPY</button>
+          <button data-preset="base" class="preset-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--secondary)]">Base + Benchmarks</button>
+          <button data-preset="all" class="preset-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--secondary)]">Everything</button>
+        </div>
+        <span id="hoverBadge" class="font-mono tabular-nums text-[var(--foreground)]">Hover chart to inspect daily NAV</span>
+      </div>
+      <div id="toggleBar" class="flex flex-wrap gap-1.5"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
+        <div class="lg:col-span-8 space-y-3 min-w-0">
+          <div class="relative w-full h-[250px] sm:h-[280px]">
+            <canvas id="fwdEqCanvas" class="w-full h-full block"></canvas>
+            <div id="fwdTooltip" class="hidden pointer-events-none absolute z-20 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs shadow-lg max-w-[270px]"></div>
+          </div>
+          <div class="pt-2 border-t border-[var(--border)]">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs font-semibold">Live Peak-to-Trough Drawdown (%)</span>
+              <span class="text-xs text-[var(--muted-foreground)]">Tracks real forward underwater depth</span>
+            </div>
+            <div class="relative w-full h-[130px] sm:h-[150px]">
+              <canvas id="fwdDdCanvas" class="w-full h-full block"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Catalyst Briefing Card -->
+        <div class="lg:col-span-4 rounded-xl border border-[var(--border)] bg-[var(--background)] p-3.5 flex flex-col justify-between space-y-3 min-w-0">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h2 class="text-xs sm:text-sm font-semibold">Live Catalyst Briefing</h2>
+              <span id="catMiniStatus" class="text-xs font-mono font-semibold"></span>
+            </div>
+            <div id="catStatsRow" class="grid grid-cols-2 gap-2 text-xs font-mono tabular-nums"></div>
+            <div class="space-y-1 text-xs">
+              <div class="text-[var(--muted-foreground)] font-medium">Scheduled Macro &amp; Earnings:</div>
+              <ul id="catEventsList" class="list-disc pl-4 space-y-0.5 text-[var(--foreground)]"></ul>
+            </div>
+            <div class="space-y-1 text-xs">
+              <div class="text-[var(--muted-foreground)] font-medium">Gate Decision:</div>
+              <div id="catReasons" class="text-[var(--foreground)]"></div>
+            </div>
+          </div>
+          <div class="pt-2 border-t border-[var(--border)] space-y-1.5">
+            <div class="text-xs font-medium text-[var(--muted-foreground)]">Latest Headlines Scanned:</div>
+            <div id="headlinesList" class="space-y-1.5 text-xs"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Base vs +Catalyst A/B Shadow Divergence -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
+        <div>
+          <h2 class="text-sm sm:text-base font-semibold">Base vs. +Catalyst A/B Shadow Divergence</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Positive spread (+) means Catalyst Guard outperformed Base; negative (-) means it missed a rebound</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-6 space-y-2 min-w-0">
+          <h3 class="text-xs sm:text-sm font-semibold">Cumulative Dollar Spread (+Cat NAV minus Base NAV)</h3>
+          <div class="relative w-full h-[210px] sm:h-[230px]">
+            <canvas id="abDeltaCanvas" class="w-full h-full block"></canvas>
+          </div>
+          <div id="abSummaryCards" class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1"></div>
+        </div>
+        <div class="lg:col-span-6 space-y-2 min-w-0">
+          <h3 class="text-xs sm:text-sm font-semibold">Catalyst Intervention Log (Every AMBER / RED Action)</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                  <th class="py-1.5 pr-2 font-medium">Date</th>
+                  <th class="py-1.5 px-1.5 font-medium">Profile</th>
+                  <th class="py-1.5 px-1.5 font-medium">Gate</th>
+                  <th class="py-1.5 pl-1.5 font-medium">Action Taken</th>
+                </tr>
+              </thead>
+              <tbody id="catLogBody" class="divide-y divide-[var(--border)]"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Scorecard + Holdings & Queued Orders Inspector -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
+        <div>
+          <h2 class="text-sm sm:text-base font-semibold">Paper Portfolio Scorecard &amp; Holdings Inspector</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Click any portfolio row to inspect its exact shares, ACB cost basis, unrealized P&amp;L, and queued next_open orders</p>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs text-left border-collapse">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-2 font-medium">Profile</th>
+              <th class="py-2 px-2 font-medium">Account</th>
+              <th class="py-2 px-2 text-right font-medium">NAV</th>
+              <th class="py-2 px-2 text-right font-medium">Return</th>
+              <th class="py-2 px-2 text-right font-medium">Peak DD</th>
+              <th class="py-2 px-2 text-right font-medium">Cash %</th>
+              <th class="py-2 px-2 text-right font-medium">Fills</th>
+              <th class="py-2 px-2 text-right font-medium">Friction</th>
+              <th class="py-2 pl-2 font-medium">Pending Next-Open</th>
+            </tr>
+          </thead>
+          <tbody id="scorecardBody" class="divide-y divide-[var(--border)] font-mono tabular-nums"></tbody>
+        </table>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-2 border-t border-[var(--border)]">
+        <div class="lg:col-span-7 space-y-2 min-w-0">
+          <h3 id="holdingsTitle" class="text-xs sm:text-sm font-semibold">Holdings Detail</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                  <th class="py-1.5 pr-2 font-medium">Symbol</th>
+                  <th class="py-1.5 px-2 text-right font-medium">Shares</th>
+                  <th class="py-1.5 px-2 text-right font-medium">Avg Cost</th>
+                  <th class="py-1.5 px-2 text-right font-medium">Last Px</th>
+                  <th class="py-1.5 px-2 text-right font-medium">Value</th>
+                  <th class="py-1.5 px-2 text-right font-medium">Weight</th>
+                  <th class="py-1.5 pl-2 text-right font-medium">Unreal P&amp;L</th>
+                </tr>
+              </thead>
+              <tbody id="holdingsBody" class="divide-y divide-[var(--border)] font-mono tabular-nums"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="lg:col-span-5 space-y-2 min-w-0">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs sm:text-sm font-semibold">Recent Executed Paper Fills</h3>
+            <select id="fillFilter" class="text-xs px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">
+              <option value="ALL">All Portfolios</option>
+            </select>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                  <th class="py-1.5 pr-1.5 font-medium">Date</th>
+                  <th class="py-1.5 px-1.5 font-medium">Side</th>
+                  <th class="py-1.5 px-1.5 font-medium">Sym</th>
+                  <th class="py-1.5 px-1.5 text-right font-medium">Sh</th>
+                  <th class="py-1.5 px-1.5 text-right font-medium">Fill Px</th>
+                  <th class="py-1.5 pl-1.5 text-right font-medium">Slip+Com</th>
+                </tr>
+              </thead>
+              <tbody id="fillsBody" class="divide-y divide-[var(--border)] font-mono tabular-nums"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const DATA = {"generated_at":"2026-12-18 22:53 UTC","dates":["2026-12-10","2026-12-11","2026-12-14","2026-12-15","2026-12-16","2026-12-17","2026-12-18"],"first_date":"2026-12-10","latest_date":"2026-12-18","latest_regime":"MILD_BEAR","initial_capital":75000.0,"catalyst":{"status":"GREEN","qqq_gap":-0.38,"vix_jump":-14.7,"new_buy_scale":1.0,"events":["Next FOMC: 2027-01-27","Next CPI: 2027-01-13"],"reasons":["No imminent macro/earnings shock \u2014 normal systematic execution"],"headlines":[{"symbol":"QQQ","severity":"NORMAL","tag":"","title":"SCHG vs QQQ vs VUG: Which Growth ETF Is the Better Buy for Investors in Their 30s?","publisher":"24/7 Wall St."},{"symbol":"QQQ","severity":"NORMAL","tag":"","title":"Anthropic Stock Soars on Nasdaq-100 Eve","publisher":"The Wall Street Journal"},{"symbol":"QQQ","severity":"NORMAL","tag":"","title":"QQQ Beat SPY In Five Years Despite 35% Fall","publisher":"Trefis"},{"symbol":"QQQ","severity":"NORMAL","tag":"","title":"Exchange-Traded Funds Advance as US Equities Rise After Midday","publisher":"MT Newswires"},{"symbol":"QQQ","severity":"NORMAL","tag":"","title":"Anthropic Climbs 4% to a Record High as Index Funds Get Ready to Buy Ahead of Its Nasdaq-100 Debut. It\u2019s Up 48% in a Month","publisher":"24/7 Wall St."},{"symbol":"SPY","severity":"NORMAL","tag":"","title":"$140 Billion of Stock Buying Could Be Coming Before Year-End, JPMorgan Says","publisher":"24/7 Wall St."}]},"benchmarks":{"SPY":{"id":"BENCH_SPY","symbol":"SPY","label":"Bench: SPY B&H","nav":77546.91,"return_pct":3.4,"peak_dd_pct":-2.37,"nav_series":[75000.0,75190.83,74352.88,73408.32,74216.42,76667.38,77546.91],"dd_series":[0.0,0.0,-1.11,-2.37,-1.3,0.0,0.0]},"LVHI":{"id":"BENCH_LVHI","symbol":"LVHI","label":"Bench: LVHI B&H","nav":74409.87,"return_pct":-0.79,"peak_dd_pct":-2.07,"nav_series":[75000.0,74302.58,74213.16,73444.21,73462.09,73998.57,74409.87],"dd_series":[0.0,-0.93,-1.05,-2.07,-2.05,-1.34,-0.79]},"TQQQ":{"id":"BENCH_TQQQ","symbol":"TQQQ","label":"Bench: TQQQ B&H","nav":91054.53,"return_pct":21.41,"peak_dd_pct":-6.49,"nav_series":[75000.0,77602.52,74459.22,72566.47,76808.25,87049.34,91054.53],"dd_series":[0.0,0.0,-4.05,-6.49,-1.02,0.0,0.0]}},"profiles":[{"id":"rrsp_75_sg4_lvhi","short_label":"RRSP 75/25 SG4+LVHI (Base)","title":"RRSP Champion (Iter 23): 75% SG4 Secular-Guard + 25% LVHI","account":"RRSP","catalyst_overlay":false,"base_pair_id":null,"initial_capital":75000.0,"nav":75731.71,"return_pct":0.98,"peak_dd_pct":-0.7,"cash":52780.03,"cash_pct":69.7,"total_trades":2,"total_commission":1.92,"total_slippage":22.27,"realized_pnl":0.0,"catalyst_interventions":0,"nav_series":[75000.0,75006.88,74861.8,74588.3,74802.33,75430.3,75731.71],"dd_series":[0.0,-0.15,-0.34,-0.7,-0.42,0.0,0.0],"positions":[{"symbol":"LVHI","shares":448,"avg_cost":41.81,"last_price":41.61,"market_value":18641.28,"weight_pct":24.6,"unreal_pnl":-87.48,"unreal_pct":-0.47},{"symbol":"TQQQ","shares":80,"avg_cost":44.56,"last_price":53.88,"market_value":4310.4,"weight_pct":5.7,"unreal_pnl":745.69,"unreal_pct":20.92}],"pending":{}},{"id":"rrsp_75_sg4_lvhi_cat","short_label":"RRSP 75/25 SG4+LVHI (+Cat)","title":"RRSP Champion + Catalyst Guard (A/B Shadow): 75% SG4 + 25% LVHI","account":"RRSP","catalyst_overlay":true,"base_pair_id":"rrsp_75_sg4_lvhi","initial_capital":75000.0,"nav":75577.15,"return_pct":0.77,"peak_dd_pct":-0.71,"cash":52787.11,"cash_pct":69.8,"total_trades":2,"total_commission":1.92,"total_slippage":22.26,"realized_pnl":0.0,"catalyst_interventions":1,"nav_series":[75000.0,74898.0,74736.7,74466.56,74673.06,75282.85,75577.15],"dd_series":[0.0,-0.14,-0.35,-0.71,-0.44,0.0,0.0],"positions":[{"symbol":"LVHI","shares":448,"avg_cost":41.81,"last_price":41.61,"market_value":18641.28,"weight_pct":24.7,"unreal_pnl":-87.48,"unreal_pct":-0.47},{"symbol":"TQQQ","shares":77,"avg_cost":46.21,"last_price":53.88,"market_value":4148.76,"weight_pct":5.5,"unreal_pnl":590.54,"unreal_pct":16.6}],"pending":{}},{"id":"rrsp_50_sg3_lvhi","short_label":"RRSP 50/50 SG3+LVHI (Base)","title":"RRSP All-Weather (Iter 23): 50% SG3 Strict Crash-Guard + 50% LVHI","account":"RRSP","catalyst_overlay":false,"base_pair_id":null,"initial_capital":75000.0,"nav":75371.88,"return_pct":0.5,"peak_dd_pct":-0.97,"cash":35192.06,"cash_pct":46.7,"total_trades":2,"total_commission":3.49,"total_slippage":39.82,"realized_pnl":0.0,"catalyst_interventions":0,"nav_series":[75000.0,74855.4,74729.39,74290.14,74437.98,75034.11,75371.88],"dd_series":[0.0,-0.21,-0.38,-0.97,-0.77,0.0,0.0],"positions":[{"symbol":"LVHI","shares":897,"avg_cost":41.81,"last_price":41.61,"market_value":37324.17,"weight_pct":49.5,"unreal_pnl":-175.15,"unreal_pct":-0.47},{"symbol":"TQQQ","shares":53,"avg_cost":44.56,"last_price":53.88,"market_value":2855.64,"weight_pct":3.8,"unreal_pnl":493.9,"unreal_pct":20.91}],"pending":{}},{"id":"rrsp_50_sg3_lvhi_cat","short_label":"RRSP 50/50 SG3+LVHI (+Cat)","title":"RRSP All-Weather + Catalyst Guard (A/B Shadow): 50% SG3 + 50% LVHI","account":"RRSP","catalyst_overlay":true,"base_pair_id":"rrsp_50_sg3_lvhi","initial_capital":75000.0,"nav":75269.38,"return_pct":0.36,"peak_dd_pct":-1.05,"cash":35197.33,"cash_pct":46.8,"total_trades":2,"total_commission":3.49,"total_slippage":39.81,"realized_pnl":0.0,"catalyst_interventions":1,"nav_series":[75000.0,74783.38,74646.54,74209.53,74352.35,74936.35,75269.38],"dd_series":[0.0,-0.29,-0.47,-1.05,-0.86,-0.08,0.0],"positions":[{"symbol":"LVHI","shares":897,"avg_cost":41.81,"last_price":41.61,"market_value":37324.17,"weight_pct":49.6,"unreal_pnl":-175.15,"unreal_pct":-0.47},{"symbol":"TQQQ","shares":51,"avg_cost":46.21,"last_price":53.88,"market_value":2747.88,"weight_pct":3.7,"unreal_pnl":391.02,"unreal_pct":16.59}],"pending":{}},{"id":"nonreg_75_d55_schd","short_label":"NonReg 75/25 D55+SCHD (Base)","title":"CA Non-Reg Champion (Iter 18+22, 0% Margin): 75% DUAL_55_20 + 25% SCHD","account":"NON_REG_CA","catalyst_overlay":false,"base_pair_id":null,"initial_capital":75000.0,"nav":77668.1,"return_pct":3.56,"peak_dd_pct":-2.23,"cash":44253.88,"cash_pct":57.0,"total_trades":4,"total_commission":3.63,"total_slippage":33.72,"realized_pnl":182.09,"catalyst_interventions":0,"nav_series":[75000.0,75299.0,74567.35,73926.41,74732.75,76782.31,77668.1],"dd_series":[0.0,-0.41,-1.38,-2.23,-1.16,0.0,0.0],"positions":[{"symbol":"SCHD","shares":566,"avg_cost":34.21,"last_price":34.19,"market_value":19351.54,"weight_pct":24.9,"unreal_pnl":-9.65,"unreal_pct":-0.05},{"symbol":"TQQQ","shares":261,"avg_cost":44.56,"last_price":53.88,"market_value":14062.68,"weight_pct":18.1,"unreal_pnl":2433.04,"unreal_pct":20.92}],"pending":{}},{"id":"nonreg_75_d55_schd_cat","short_label":"NonReg 75/25 D55+SCHD (+Cat)","title":"CA Non-Reg + Catalyst Guard (A/B Shadow): 75% DUAL_55_20 + 25% SCHD","account":"NON_REG_CA","catalyst_overlay":true,"base_pair_id":"nonreg_75_d55_schd","initial_capital":75000.0,"nav":77197.26,"return_pct":2.93,"peak_dd_pct":-2.09,"cash":43374.74,"cash_pct":56.2,"total_trades":2,"total_commission":2.9,"total_slippage":31.66,"realized_pnl":0.0,"catalyst_interventions":1,"nav_series":[75000.0,74904.02,74112.0,73482.25,74263.49,76252.45,77197.26],"dd_series":[0.0,-0.19,-1.25,-2.09,-1.05,0.0,0.0],"positions":[{"symbol":"SCHD","shares":548,"avg_cost":34.22,"last_price":34.19,"market_value":18736.12,"weight_pct":24.3,"unreal_pnl":-15.17,"unreal_pct":-0.08},{"symbol":"TQQQ","shares":280,"avg_cost":46.21,"last_price":53.88,"market_value":15086.4,"weight_pct":19.5,"unreal_pnl":2147.7,"unreal_pct":16.6}],"pending":{"SCHD":25.0,"TQQQ":17.3}}],"ab_pairs":[{"base_id":"rrsp_75_sg4_lvhi","cat_id":"rrsp_75_sg4_lvhi_cat","label":"RRSP 75/25 SG4 + LVHI","base_nav":75731.71,"cat_nav":75577.15,"delta_dollar":-154.56,"delta_pct":-0.21,"delta_series":[0.0,-108.88,-125.1,-121.74,-129.27,-147.45,-154.56],"interventions":1},{"base_id":"rrsp_50_sg3_lvhi","cat_id":"rrsp_50_sg3_lvhi_cat","label":"RRSP 50/50 SG3 + LVHI","base_nav":75371.88,"cat_nav":75269.38,"delta_dollar":-102.5,"delta_pct":-0.14,"delta_series":[0.0,-72.02,-82.85,-80.61,-85.63,-97.76,-102.5],"interventions":1},{"base_id":"nonreg_75_d55_schd","cat_id":"nonreg_75_d55_schd_cat","label":"Non-Reg 75/25 D55 + SCHD","base_nav":77668.1,"cat_nav":77197.26,"delta_dollar":-470.84,"delta_pct":-0.63,"delta_series":[0.0,-394.98,-455.35,-444.16,-469.26,-529.86,-470.84],"interventions":1}],"catalyst_logs":[{"date":"2026-12-10","profile":"rrsp_75_sg4_lvhi_cat","status":"RED","action_notes":"[RED] VETOED TQQQ buy: 0.0% -> 4.8% capped at 0.0%","events":"US CPI Inflation Release Today | Next FOMC: 2027-01-27"},{"date":"2026-12-10","profile":"rrsp_50_sg3_lvhi_cat","status":"RED","action_notes":"[RED] VETOED TQQQ buy: 0.0% -> 3.2% capped at 0.0%","events":"US CPI Inflation Release Today | Next FOMC: 2027-01-27"},{"date":"2026-12-10","profile":"nonreg_75_d55_schd_cat","status":"RED","action_notes":"[RED] VETOED TQQQ buy: 0.0% -> 17.3% capped at 0.0%","events":"US CPI Inflation Release Today | Next FOMC: 2027-01-27"}],"trades":[{"date":"2026-12-18","profile":"nonreg_75_d55_schd","side":"SELL","symbol":"TQQQ","shares":29,"fill_price":50.85,"notional":1474.62,"commission":0.35,"slippage":1.48,"realized_pnl":182.09},{"date":"2026-12-18","profile":"nonreg_75_d55_schd","side":"BUY","symbol":"SCHD","shares":18,"fill_price":33.86,"notional":609.55,"commission":0.35,"slippage":0.61,"realized_pnl":0.0},{"date":"2026-12-14","profile":"rrsp_75_sg4_lvhi_cat","side":"BUY","symbol":"TQQQ","shares":77,"fill_price":46.21,"notional":3557.87,"commission":0.35,"slippage":3.55,"realized_pnl":0.0},{"date":"2026-12-14","profile":"rrsp_50_sg3_lvhi_cat","side":"BUY","symbol":"TQQQ","shares":51,"fill_price":46.21,"notional":2356.51,"commission":0.35,"slippage":2.35,"realized_pnl":0.0},{"date":"2026-12-14","profile":"nonreg_75_d55_schd_cat","side":"BUY","symbol":"TQQQ","shares":280,"fill_price":46.21,"notional":12937.72,"commission":0.98,"slippage":12.92,"realized_pnl":0.0},{"date":"2026-12-11","profile":"rrsp_75_sg4_lvhi_cat","side":"BUY","symbol":"LVHI","shares":448,"fill_price":41.8,"notional":18727.19,"commission":1.57,"slippage":18.71,"realized_pnl":0.0},{"date":"2026-12-11","profile":"rrsp_75_sg4_lvhi","side":"BUY","symbol":"LVHI","shares":448,"fill_price":41.8,"notional":18727.19,"commission":1.57,"slippage":18.71,"realized_pnl":0.0},{"date":"2026-12-11","profile":"rrsp_75_sg4_lvhi","side":"BUY","symbol":"TQQQ","shares":80,"fill_price":44.55,"notional":3564.36,"commission":0.35,"slippage":3.56,"realized_pnl":0.0},{"date":"2026-12-11","profile":"rrsp_50_sg3_lvhi_cat","side":"BUY","symbol":"LVHI","shares":897,"fill_price":41.8,"notional":37496.18,"commission":3.14,"slippage":37.46,"realized_pnl":0.0},{"date":"2026-12-11","profile":"rrsp_50_sg3_lvhi","side":"BUY","symbol":"LVHI","shares":897,"fill_price":41.8,"notional":37496.18,"commission":3.14,"slippage":37.46,"realized_pnl":0.0},{"date":"2026-12-11","profile":"rrsp_50_sg3_lvhi","side":"BUY","symbol":"TQQQ","shares":53,"fill_price":44.55,"notional":2361.39,"commission":0.35,"slippage":2.36,"realized_pnl":0.0},{"date":"2026-12-11","profile":"nonreg_75_d55_schd_cat","side":"BUY","symbol":"SCHD","shares":548,"fill_price":34.21,"notional":18749.37,"commission":1.92,"slippage":18.73,"realized_pnl":0.0},{"date":"2026-12-11","profile":"nonreg_75_d55_schd","side":"BUY","symbol":"SCHD","shares":548,"fill_price":34.21,"notional":18749.37,"commission":1.92,"slippage":18.73,"realized_pnl":0.0},{"date":"2026-12-11","profile":"nonreg_75_d55_schd","side":"BUY","symbol":"TQQQ","shares":290,"fill_price":44.55,"notional":12920.81,"commission":1.02,"slippage":12.91,"realized_pnl":0.0}]};
+
+    const ALL_SERIES = [
+      ...DATA.profiles.map((p) => ({ id: p.id, label: p.short_label, isBench: false, isCat: p.catalyst_overlay, nav: p.nav_series, dd: p.dd_series })),
+      ...['SPY', 'LVHI', 'TQQQ'].filter((k) => DATA.benchmarks[k]).map((k) => ({
+        id: DATA.benchmarks[k].id, label: DATA.benchmarks[k].label, isBench: true, isCat: false,
+        nav: DATA.benchmarks[k].nav_series, dd: DATA.benchmarks[k].dd_series,
+      })),
+    ];
+
+    const active = new Set([...DATA.profiles.map((p) => p.id), 'BENCH_SPY']);
+    let selectedId = DATA.profiles[0] ? DATA.profiles[0].id : '';
+    let showPct = true;
+    let hoverIdx = -1;
+
+    function getColors() {
+      const s = getComputedStyle(document.documentElement);
+      const g = (v, fb) => s.getPropertyValue(v).trim() || fb;
+      const palette = [
+        g('--chart-2', '#10b981'), // rrsp_75_sg4_lvhi
+        '#34d399',                 // rrsp_75_sg4_lvhi_cat
+        g('--chart-1', '#3b82f6'), // rrsp_50_sg3_lvhi
+        '#60a5fa',                 // rrsp_50_sg3_lvhi_cat
+        g('--chart-4', '#f59e0b'), // nonreg_75_d55_schd
+        '#fbbf24',                 // nonreg_75_d55_schd_cat
+        g('--muted-foreground', '#94a3b8'), // SPY
+        g('--chart-6', '#06b6d4'), // LVHI
+        g('--error', '#ef4444'),   // TQQQ
+      ];
+      return {
+        fg: g('--foreground', '#f1f5f9'),
+        muted: g('--muted-foreground', '#94a3b8'),
+        border: g('--border', '#243045'),
+        card: g('--card', '#131926'),
+        success: g('--success', '#10b981'),
+        warning: g('--warning', '#f59e0b'),
+        error: g('--error', '#ef4444'),
+        series: ALL_SERIES.map((_, i) => palette[i % palette.length]),
+      };
+    }
+
+    function fmtMoney(v) {
+      return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function setupCanvas(el) {
+      const dpr = window.devicePixelRatio || 1;
+      const r = el.getBoundingClientRect();
+      el.width = Math.max(1, Math.floor(r.width * dpr));
+      el.height = Math.max(1, Math.floor(r.height * dpr));
+      const ctx = el.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w: r.width, h: r.height };
+    }
+
+    function renderHeaderAndKPIs() {
+      document.getElementById('windowSpan').textContent = `${DATA.first_date} → ${DATA.latest_date} (${DATA.dates.length} sessions)`;
+      document.getElementById('genTime').textContent = DATA.generated_at;
+      document.getElementById('regimePill').textContent = `Regime: ${DATA.latest_regime}`;
+
+      const cPill = document.getElementById('catPill');
+      const st = DATA.catalyst.status;
+      cPill.textContent = `Catalyst: ${st}`;
+      cPill.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold border border-[var(--border)] ' + (
+        st === 'RED' ? 'text-[var(--error)] bg-[var(--secondary)]'
+        : (st === 'AMBER' ? 'text-[var(--warning)] bg-[var(--secondary)]' : 'text-[var(--success)] bg-[var(--secondary)]')
+      );
+
+      const best = [...DATA.profiles].sort((a, b) => b.return_pct - a.return_pct)[0];
+      const spyRet = DATA.benchmarks.SPY ? DATA.benchmarks.SPY.return_pct : 0;
+      const totalAbDelta = DATA.ab_pairs.reduce((acc, p) => acc + p.delta_dollar, 0);
+      const totalFills = DATA.profiles.reduce((acc, p) => acc + p.total_trades, 0);
+      const totalFriction = DATA.profiles.reduce((acc, p) => acc + p.total_commission + p.total_slippage, 0);
+
+      const kpis = [
+        { l: 'As-Of Market Close', v: DATA.latest_date, sub: `${DATA.dates.length} trading days`, cls: '' },
+        { l: 'Top Paper Leader', v: `${best.return_pct >= 0 ? '+' : ''}${best.return_pct.toFixed(2)}%`, sub: best.id, cls: best.return_pct >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]' },
+        { l: 'Leader vs. SPY', v: `${(best.return_pct - spyRet) >= 0 ? '+' : ''}${(best.return_pct - spyRet).toFixed(2)}%`, sub: `SPY: ${spyRet >= 0 ? '+' : ''}${spyRet.toFixed(2)}%`, cls: (best.return_pct - spyRet) >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]' },
+        { l: 'A/B Catalyst Spread', v: `${totalAbDelta >= 0 ? '+' : '-'}$${Math.abs(totalAbDelta).toFixed(0)}`, sub: 'Sum of 3 shadow pairs', cls: totalAbDelta >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]' },
+        { l: 'Live Catalyst Gate', v: st, sub: `Buy scale: ${Math.round(DATA.catalyst.new_buy_scale * 100)}%`, cls: st === 'RED' ? 'text-[var(--error)]' : (st === 'AMBER' ? 'text-[var(--warning)]' : 'text-[var(--success)]') },
+        { l: 'Simulated Fills', v: String(totalFills), sub: `Friction: $${totalFriction.toFixed(2)}`, cls: '' },
+      ];
+      document.getElementById('kpiGrid').innerHTML = kpis.map((k) => `
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3">
+          <div class="text-xs text-[var(--muted-foreground)]">${k.l}</div>
+          <div class="text-base font-semibold font-mono tabular-nums mt-0.5 ${k.cls}">${k.v}</div>
+          <div class="text-xs text-[var(--muted-foreground)] truncate mt-0.5">${k.sub}</div>
+        </div>
+      `).join('');
+
+      // Catalyst Briefing Card
+      document.getElementById('catMiniStatus').textContent = st;
+      document.getElementById('catMiniStatus').className = 'text-xs font-mono font-semibold ' + (
+        st === 'RED' ? 'text-[var(--error)]' : (st === 'AMBER' ? 'text-[var(--warning)]' : 'text-[var(--success)]')
+      );
+      const qg = DATA.catalyst.qqq_gap !== null ? `${DATA.catalyst.qqq_gap >= 0 ? '+' : ''}${DATA.catalyst.qqq_gap.toFixed(2)}%` : 'n/a';
+      const vj = DATA.catalyst.vix_jump !== null ? `${DATA.catalyst.vix_jump >= 0 ? '+' : ''}${DATA.catalyst.vix_jump.toFixed(1)}%` : 'n/a';
+      document.getElementById('catStatsRow').innerHTML = `
+        <div class="rounded border border-[var(--border)] bg-[var(--card)] p-2"><div class="text-[var(--muted-foreground)]">QQQ Gap</div><div class="font-semibold">${qg}</div></div>
+        <div class="rounded border border-[var(--border)] bg-[var(--card)] p-2"><div class="text-[var(--muted-foreground)]">VIX 1d Move</div><div class="font-semibold">${vj}</div></div>
+      `;
+      document.getElementById('catEventsList').innerHTML = (DATA.catalyst.events.length ? DATA.catalyst.events : ['None scheduled']).map((e) => `<li>${e}</li>`).join('');
+      document.getElementById('catReasons').textContent = DATA.catalyst.reasons.join(' · ') || 'Normal systematic execution';
+      document.getElementById('headlinesList').innerHTML = (DATA.catalyst.headlines || []).slice(0, 4).map((h) => `
+        <div class="truncate" title="${h.title}">
+          <span class="font-mono font-semibold ${h.severity === 'CRITICAL' ? 'text-[var(--error)]' : (h.severity === 'ELEVATED' ? 'text-[var(--warning)]' : 'text-[var(--muted-foreground)]')}">[${h.symbol}]</span>
+          <span>${h.title}</span>
+        </div>
+      `).join('') || '<div class="text-[var(--muted-foreground)]">No live headlines fetched</div>';
+    }
+
+    function renderToggleBar() {
+      const c = getColors();
+      const bar = document.getElementById('toggleBar');
+      bar.innerHTML = '';
+      ALL_SERIES.forEach((s, i) => {
+        const on = active.has(s.id);
+        const btn = document.createElement('button');
+        btn.className = `flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition ${
+          on ? 'border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] font-medium' : 'border-transparent text-[var(--muted-foreground)] opacity-50'
+        }`;
+        btn.innerHTML = `<span class="w-2.5 h-2.5 rounded-full inline-block" style="background:${c.series[i]}"></span>${s.label}`;
+        btn.onclick = () => {
+          if (active.has(s.id) && active.size > 1) active.delete(s.id);
+          else active.add(s.id);
+          renderToggleBar();
+          drawForwardCharts();
+        };
+        bar.appendChild(btn);
+      });
+    }
+
+    function drawForwardCharts() {
+      const c = getColors();
+      const dates = DATA.dates;
+      const n = dates.length;
+      const initCap = DATA.initial_capital || 75000;
+      const toYVal = (v) => showPct ? ((v / initCap) - 1) * 100 : v;
+
+      // 1. Equity / Return Chart
+      const { ctx, w, h } = setupCanvas(document.getElementById('fwdEqCanvas'));
+      ctx.clearRect(0, 0, w, h);
+      const padL = 62, padR = 16, padT = 14, padB = 26;
+
+      let minV = Infinity, maxV = -Infinity;
+      ALL_SERIES.forEach((s) => {
+        if (!active.has(s.id)) return;
+        for (const v of s.nav) {
+          const yv = toYVal(v);
+          if (yv < minV) minV = yv;
+          if (yv > maxV) maxV = yv;
+        }
+      });
+      const span = Math.max(showPct ? 0.5 : 400, maxV - minV);
+      minV -= span * 0.12;
+      maxV += span * 0.12;
+
+      const mapX = (i) => n <= 1 ? (padL + (w - padL - padR) / 2) : padL + (i / (n - 1)) * (w - padL - padR);
+      const mapY = (v) => padT + (1 - (v - minV) / Math.max(1e-6, maxV - minV)) * (h - padT - padB);
+
+      // Grid Y
+      ctx.font = '12px ui-monospace, monospace';
+      ctx.textAlign = 'right';
+      const steps = 4;
+      for (let k = 0; k <= steps; k++) {
+        const yv = minV + (k / steps) * (maxV - minV);
+        const y = mapY(yv);
+        ctx.strokeStyle = c.border;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        ctx.fillStyle = c.muted;
+        ctx.fillText(showPct ? `${yv >= 0 ? '+' : ''}${yv.toFixed(2)}%` : `$${(yv/1000).toFixed(1)}k`, padL - 6, y + 4);
+      }
+      // Zero / Initial line
+      const baseRef = showPct ? 0 : initCap;
+      if (baseRef >= minV && baseRef <= maxV) {
+        const y0 = mapY(baseRef);
+        ctx.save(); ctx.strokeStyle = c.muted; ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(w - padR, y0); ctx.stroke();
+        ctx.restore();
+      }
+      // X labels
+      ctx.textAlign = 'center';
+      ctx.fillStyle = c.muted;
+      const xStep = Math.max(1, Math.ceil(n / 6));
+      for (let i = 0; i < n; i += xStep) {
+        ctx.fillText(dates[i].slice(5), mapX(i), h - 6);
+      }
+      if (n > 1 && (n - 1) % xStep !== 0) ctx.fillText(dates[n - 1].slice(5), mapX(n - 1), h - 6);
+
+      // Lines & markers
+      ALL_SERIES.forEach((s, idx) => {
+        if (!active.has(s.id)) return;
+        ctx.save();
+        ctx.strokeStyle = c.series[idx];
+        ctx.lineWidth = s.id === selectedId ? 2.8 : (s.isBench ? 1.5 : (s.isCat ? 1.7 : 2.1));
+        if (s.isBench || s.isCat) ctx.setLineDash(s.isBench ? [4, 4] : [6, 3]);
+        ctx.beginPath();
+        s.nav.forEach((v, i) => {
+          const x = mapX(i), y = mapY(toYVal(v));
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        if (n <= 20) {
+          ctx.setLineDash([]);
+          ctx.fillStyle = c.series[idx];
+          s.nav.forEach((v, i) => {
+            ctx.beginPath(); ctx.arc(mapX(i), mapY(toYVal(v)), 3, 0, Math.PI * 2); ctx.fill();
+          });
+        }
+        ctx.restore();
+      });
+
+      if (hoverIdx >= 0 && hoverIdx < n) {
+        const hx = mapX(hoverIdx);
+        ctx.save(); ctx.strokeStyle = c.muted; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, h - padB); ctx.stroke();
+        ctx.restore();
+      }
+
+      // 2. Drawdown Chart
+      const ddObj = setupCanvas(document.getElementById('fwdDdCanvas'));
+      const dctx = ddObj.ctx, dw = ddObj.w, dh = ddObj.h;
+      dctx.clearRect(0, 0, dw, dh);
+      let minDd = -1.0;
+      ALL_SERIES.forEach((s) => {
+        if (!active.has(s.id)) return;
+        for (const d of s.dd) if (d < minDd) minDd = d;
+      });
+      minDd = Math.min(-1.0, minDd * 1.2);
+      const mapDdY = (v) => 10 + (1 - (v - minDd) / Math.max(0.5, 0 - minDd)) * (dh - 30);
+
+      dctx.font = '12px ui-monospace, monospace';
+      dctx.textAlign = 'right';
+      [0, minDd / 2, minDd].forEach((dv) => {
+        const y = mapDdY(dv);
+        dctx.strokeStyle = c.border;
+        dctx.beginPath(); dctx.moveTo(padL, y); dctx.lineTo(dw - padR, y); dctx.stroke();
+        dctx.fillStyle = c.muted;
+        dctx.fillText(`${dv.toFixed(1)}%`, padL - 6, y + 4);
+      });
+      ALL_SERIES.forEach((s, idx) => {
+        if (!active.has(s.id)) return;
+        dctx.save();
+        dctx.strokeStyle = c.series[idx];
+        dctx.lineWidth = s.id === selectedId ? 2.4 : 1.5;
+        if (s.isBench || s.isCat) dctx.setLineDash([4, 4]);
+        dctx.beginPath();
+        s.dd.forEach((v, i) => {
+          const x = mapX(i), y = mapDdY(v);
+          if (i === 0) dctx.moveTo(x, y); else dctx.lineTo(x, y);
+        });
+        dctx.stroke();
+        dctx.restore();
+      });
+    }
+
+    function drawAbDelta() {
+      const c = getColors();
+      const { ctx, w, h } = setupCanvas(document.getElementById('abDeltaCanvas'));
+      ctx.clearRect(0, 0, w, h);
+      const pairs = DATA.ab_pairs;
+      if (!pairs.length) return;
+
+      const padL = 62, padR = 14, padT = 14, padB = 26;
+      const n = DATA.dates.length;
+      let minV = -100, maxV = 100;
+      pairs.forEach((p) => {
+        for (const v of p.delta_series) {
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+      });
+      const pad = Math.max(50, (maxV - minV) * 0.18);
+      minV -= pad; maxV += pad;
+      const mapX = (i) => n <= 1 ? (padL + (w - padL - padR) / 2) : padL + (i / (n - 1)) * (w - padL - padR);
+      const mapY = (v) => padT + (1 - (v - minV) / Math.max(1, maxV - minV)) * (h - padT - padB);
+
+      ctx.font = '12px ui-monospace, monospace';
+      ctx.textAlign = 'right';
+      [minV, 0, maxV].forEach((yv) => {
+        const y = mapY(yv);
+        ctx.save();
+        ctx.strokeStyle = yv === 0 ? c.muted : c.border;
+        if (yv === 0) ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = c.muted;
+        ctx.fillText(`${yv >= 0 ? '+$' : '-$'}${Math.abs(yv).toFixed(0)}`, padL - 6, y + 4);
+      });
+
+      const pCols = [c.series[0], c.series[2], c.series[4]];
+      pairs.forEach((p, idx) => {
+        ctx.save();
+        ctx.strokeStyle = pCols[idx % pCols.length];
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        p.delta_series.forEach((v, i) => {
+          const x = mapX(i), y = mapY(v);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        if (n <= 20) {
+          ctx.fillStyle = pCols[idx % pCols.length];
+          p.delta_series.forEach((v, i) => {
+            ctx.beginPath(); ctx.arc(mapX(i), mapY(v), 3.2, 0, Math.PI * 2); ctx.fill();
+          });
+        }
+        ctx.restore();
+      });
+
+      document.getElementById('abSummaryCards').innerHTML = pairs.map((p, idx) => `
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2.5 text-xs">
+          <div class="flex items-center gap-1.5 font-medium truncate">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${pCols[idx % pCols.length]}"></span>
+            <span class="truncate">${p.label}</span>
+          </div>
+          <div class="font-mono tabular-nums font-semibold mt-1 ${p.delta_dollar >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}">
+            ${p.delta_dollar >= 0 ? '+' : '-'}$${Math.abs(p.delta_dollar).toFixed(2)} (${p.delta_pct >= 0 ? '+' : ''}${p.delta_pct.toFixed(2)}%)
+          </div>
+          <div class="text-[var(--muted-foreground)] mt-0.5">${p.interventions} catalyst hits</div>
+        </div>
+      `).join('');
+
+      const logBody = document.getElementById('catLogBody');
+      logBody.innerHTML = DATA.catalyst_logs.length ? DATA.catalyst_logs.slice(0, 12).map((row) => `
+        <tr>
+          <td class="py-1.5 pr-2 font-mono whitespace-nowrap">${row.date}</td>
+          <td class="py-1.5 px-1.5 font-mono whitespace-nowrap">${row.profile.replace('_cat', '')}</td>
+          <td class="py-1.5 px-1.5 font-mono font-semibold ${row.status === 'RED' ? 'text-[var(--error)]' : 'text-[var(--warning)]'}">${row.status}</td>
+          <td class="py-1.5 pl-1.5">${row.action_notes}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="4" class="py-3 text-[var(--muted-foreground)]">No catalyst interventions triggered yet.</td></tr>';
+    }
+
+    function renderTables() {
+      const c = getColors();
+      const sb = document.getElementById('scorecardBody');
+      sb.innerHTML = DATA.profiles.map((p, idx) => {
+        const sel = p.id === selectedId;
+        const pend = Object.entries(p.pending).map(([k, v]) => `${k}:${v}%`).join(', ') || 'None';
+        return `
+          <tr data-id="${p.id}" class="cursor-pointer transition hover:bg-[var(--secondary)] ${sel ? 'bg-[var(--secondary)] font-semibold' : ''}">
+            <td class="py-2 pr-2 font-sans flex items-center gap-1.5 whitespace-nowrap">
+              <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0" style="background:${c.series[idx]}"></span>
+              ${p.short_label}
+            </td>
+            <td class="py-2 px-2 font-sans text-[var(--muted-foreground)] whitespace-nowrap">${p.account}</td>
+            <td class="py-2 px-2 text-right">${fmtMoney(p.nav)}</td>
+            <td class="py-2 px-2 text-right ${p.return_pct >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${p.return_pct >= 0 ? '+' : ''}${p.return_pct.toFixed(2)}%</td>
+            <td class="py-2 px-2 text-right text-[var(--error)]">${p.peak_dd_pct.toFixed(2)}%</td>
+            <td class="py-2 px-2 text-right">${p.cash_pct.toFixed(1)}%</td>
+            <td class="py-2 px-2 text-right">${p.total_trades}</td>
+            <td class="py-2 px-2 text-right">$${(p.total_commission + p.total_slippage).toFixed(2)}</td>
+            <td class="py-2 pl-2 font-sans text-[var(--muted-foreground)] whitespace-nowrap">${pend}</td>
+          </tr>
+        `;
+      }).join('');
+      sb.querySelectorAll('tr').forEach((tr) => {
+        tr.onclick = () => { selectedId = tr.dataset.id; renderTables(); drawForwardCharts(); };
+      });
+
+      const selP = DATA.profiles.find((p) => p.id === selectedId) || DATA.profiles[0];
+      document.getElementById('holdingsTitle').textContent = `Holdings Detail — ${selP.short_label} (Cash: ${fmtMoney(selP.cash)} / ${selP.cash_pct}%)`;
+      const hb = document.getElementById('holdingsBody');
+      hb.innerHTML = selP.positions.length ? selP.positions.map((pos) => `
+        <tr>
+          <td class="py-1.5 pr-2 font-semibold">${pos.symbol}</td>
+          <td class="py-1.5 px-2 text-right">${pos.shares}</td>
+          <td class="py-1.5 px-2 text-right">$${pos.avg_cost.toFixed(2)}</td>
+          <td class="py-1.5 px-2 text-right">$${pos.last_price.toFixed(2)}</td>
+          <td class="py-1.5 px-2 text-right">${fmtMoney(pos.market_value)}</td>
+          <td class="py-1.5 px-2 text-right">${pos.weight_pct.toFixed(1)}%</td>
+          <td class="py-1.5 pl-2 text-right ${pos.unreal_pnl >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${pos.unreal_pnl >= 0 ? '+' : ''}${fmtMoney(pos.unreal_pnl)} (${pos.unreal_pct >= 0 ? '+' : ''}${pos.unreal_pct.toFixed(2)}%)</td>
+        </tr>
+      `).join('') : '<tr><td colspan="7" class="py-3 text-[var(--muted-foreground)]">100% Cash (awaiting next_open execution)</td></tr>';
+
+      renderFills();
+    }
+
+    function renderFills() {
+      const filt = document.getElementById('fillFilter').value;
+      const rows = DATA.trades.filter((t) => filt === 'ALL' || t.profile === filt).slice(0, 30);
+      document.getElementById('fillsBody').innerHTML = rows.length ? rows.map((t) => `
+        <tr>
+          <td class="py-1.5 pr-1.5 whitespace-nowrap">${t.date}</td>
+          <td class="py-1.5 px-1.5 font-semibold ${t.side === 'BUY' ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${t.side}</td>
+          <td class="py-1.5 px-1.5">${t.symbol}</td>
+          <td class="py-1.5 px-1.5 text-right">${t.shares}</td>
+          <td class="py-1.5 px-1.5 text-right">$${t.fill_price.toFixed(2)}</td>
+          <td class="py-1.5 pl-1.5 text-right">$${(t.slippage + t.commission).toFixed(2)}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="6" class="py-3 text-[var(--muted-foreground)]">No fills yet</td></tr>';
+    }
+
+    // Populate fill filter dropdown
+    const ff = document.getElementById('fillFilter');
+    DATA.profiles.forEach((p) => {
+      const opt = document.createElement('option');
+      opt.value = p.id; opt.textContent = p.short_label;
+      ff.appendChild(opt);
+    });
+    ff.onchange = renderFills;
+
+    // Controls
+    document.getElementById('btnUnit').onclick = (e) => {
+      showPct = !showPct;
+      e.target.textContent = 'Y-Axis: ' + (showPct ? 'Return (%)' : 'Equity ($)');
+      drawForwardCharts();
+    };
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.onclick = () => {
+        const m = btn.dataset.preset;
+        active.clear();
+        ALL_SERIES.forEach((s) => {
+          if (m === 'all') active.add(s.id);
+          else if (m === 'all_spy' && (!s.isBench || s.id === 'BENCH_SPY')) active.add(s.id);
+          else if (m === 'base' && !s.isCat) active.add(s.id);
+        });
+        renderToggleBar();
+        drawForwardCharts();
+      };
+    });
+
+    // Hover Tooltip
+    const eqCanv = document.getElementById('fwdEqCanvas');
+    const eqTip = document.getElementById('fwdTooltip');
+    eqCanv.addEventListener('mousemove', (e) => {
+      const rect = eqCanv.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const padL = 62, padR = 16;
+      const n = DATA.dates.length;
+      const idx = n <= 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(((x - padL) / Math.max(1, rect.width - padL - padR)) * (n - 1))));
+      hoverIdx = idx;
+      document.getElementById('hoverBadge').textContent = `Date: ${DATA.dates[idx]}`;
+      const c = getColors();
+      const initCap = DATA.initial_capital || 75000;
+      const rows = ALL_SERIES.map((s, i) => ({ s, col: c.series[i], v: s.nav[idx], dd: s.dd[idx] }))
+        .filter((r) => active.has(r.s.id))
+        .sort((a, b) => b.v - a.v);
+      eqTip.innerHTML = `<div class="font-semibold mb-1">${DATA.dates[idx]}</div>` + rows.map((r) => {
+        const pct = ((r.v / initCap) - 1) * 100;
+        return `<div class="flex items-center justify-between gap-2 font-mono tabular-nums">
+          <span class="flex items-center gap-1 truncate max-w-[140px]">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${r.col}"></span>
+            <span class="truncate">${r.s.label}</span>
+          </span>
+          <span>${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% <span class="text-[var(--muted-foreground)]">($${(r.v/1000).toFixed(2)}k)</span></span>
+        </div>`;
+      }).join('');
+      eqTip.classList.remove('hidden');
+      eqTip.style.left = Math.min(rect.width - 260, Math.max(8, x + 12)) + 'px';
+      eqTip.style.top = '10px';
+      drawForwardCharts();
+    });
+    eqCanv.addEventListener('mouseleave', () => {
+      hoverIdx = -1;
+      eqTip.classList.add('hidden');
+      document.getElementById('hoverBadge').textContent = 'Hover chart to inspect daily NAV';
+      drawForwardCharts();
+    });
+
+    function drawAll() { drawForwardCharts(); drawAbDelta(); }
+    renderHeaderAndKPIs();
+    renderToggleBar();
+    renderTables();
+    drawAll();
+    window.addEventListener('resize', drawAll);
+    window.addEventListener('themechange', () => { renderToggleBar(); renderTables(); drawAll(); });
+  </script>
+</body>
+</html>
